@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<meta name="theme-color" content="#101014">
+<title>Lyrics</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='6' fill='%231db954'/><path d='M10 17V7l8-2v10' stroke='white' stroke-width='2' fill='none'/><circle cx='8' cy='17' r='2.5' fill='white'/><circle cx='16' cy='15' r='2.5' fill='white'/></svg>">
+<link rel="stylesheet" href="style.css">
+
+<canvas id="bg"></canvas>
+<canvas id="dust"></canvas>
+<main class="paused">
+  <aside><div class="side">
+    <div id="cover"><div id="sleeve"><div id="glare"></div></div></div>
+    <h1 id="title">Lyrics</h1>
+    <h2 id="artist">Play something in Spotify</h2>
+    <div id="bar"></div>
+    <div class="times"><span id="at">0:00</span><span id="len">0:00</span></div>
+    <nav>
+      <button id="prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M2 5.7v12.6l9-6.3z"/><path d="M2 5.7v12.6l9-6.3z"/><path d="M13 5.7v12.6l9-6.3z"/></svg></button>
+      <button id="toggle" aria-label="Play or pause"><svg viewBox="0 0 24 24"><path/><path/></svg></button>
+      <button id="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M2 5.7v12.6l9-6.3z"/><path d="M2 5.7v12.6l9-6.3z"/><path d="M13 5.7v12.6l9-6.3z"/></svg></button>
+    </nav>
+    <div id="note"></div>
+  </div></aside>
+  <section id="view"><div id="empty"></div></section>
+</main>
+<div id="tools">
+  <button id="smaller" aria-label="Smaller text" title="Smaller text ( - )"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+  <button id="bigger" aria-label="Bigger text" title="Bigger text ( + )"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+  <button id="pin" aria-label="Keep on top" aria-pressed="false" title="Keep on top (P)"><svg viewBox="0 0 24 24"><path d="M8 4h8M9.5 4v7L6 14.5h12L14.5 11V4M12 14.5V21"/></svg></button>
+  <button id="full" aria-label="Full screen" title="Full screen (F)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+</div>
+<button id="back">Back to song</button>
+
+<script src="background.js"></script>
+<script src="app.js"></script>
