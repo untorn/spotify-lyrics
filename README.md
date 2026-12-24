@@ -2,7 +2,17 @@
 
 A karaoke window for Spotify on Windows. It shows the lyrics of whatever you're playing and lights up each word as it's sung, over a moving background made from the album's colours.
 
-![Preview: lyrics lighting up word by word over a moving background](docs/preview.webp)
+![Preview of the three styles: lyrics lighting up word by word](preview.webp)
+
+## Three styles
+
+Switch at the top right of the window, or press `V`. Your choice is remembered.
+
+| Style | What you get |
+| --- | --- |
+| **Basic** | Just the lyrics on a plain dark page |
+| **Normal** | The album cover, moving colours and effects on long notes |
+| **Visualizer** | Normal, plus waves and beats that move with the music |
 
 ## Features
 
@@ -32,6 +42,7 @@ To stop, just close the window.
 | `Space`, or click the cover | Play or pause |
 | `←` `→` | Move the lyrics earlier or later if they're off (remembered for each song) |
 | `+` `-` | Make the text bigger or smaller |
+| `V` | Switch style |
 | `P` | Keep the window on top of others |
 | `F` | Full screen |
 | `Esc` | Go back to the current line |
@@ -42,18 +53,16 @@ To stop, just close the window.
 - **The lyrics are early or late:** press `←` or `→` until they match.
 - **"No synced lyrics for this song":** none of the lyrics services has timed lyrics for it.
 - **"Approximate word timing":** only line timing was found, so the timing of single words is a guess.
+- **The Visualizer isn't following the beat:** it listens to what your PC plays. If the music comes out of a phone or speaker instead, or Spotify is muted, it follows the lyrics.
 
 ## How it works
 
 | File | What it does |
 | --- | --- |
 | `Start Lyrics.bat` | Starts the app |
-| `lyrics.py` | Opens the window and keeps it up to date |
-| `watch.ps1` | Asks Windows what Spotify is playing |
-| `sources.py` | Finds the lyrics and corrects their timing |
-| `web/` | The window itself: `app.js` (player and lyrics), `background.js` (colours and effects), `style.css` |
-| `test_sources.py` | Checks for `sources.py`; run it with `python test_sources.py` |
+| `lyrics.py` | Asks Windows what Spotify is playing, finds the lyrics and opens the window |
+| `page.html` | The window itself |
 
-Lyrics come from [Unison](https://unison.betterlyrics.org), [NetEase](https://music.163.com), [KuGou](https://www.kugou.com) and [LRCLIB](https://lrclib.net), and sharper covers from Apple's public music search. To look a song up, its title, artist and length are sent to those services. Everything else stays on your computer.
+Lyrics come from [Unison](https://unison.betterlyrics.org), [NetEase](https://music.163.com), [KuGou](https://www.kugou.com) and [LRCLIB](https://lrclib.net), and sharper covers from Apple's public music search. To look a song up, its title, artist and length are sent to those services. Everything else stays on your computer. The Visualizer reacts to all sound your PC plays, only while that style is on; nothing is recorded.
 
 This is a fan project and isn't connected to Spotify. The song and cover in the preview are made up.
