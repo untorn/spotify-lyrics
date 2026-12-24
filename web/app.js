@@ -137,7 +137,7 @@ function build(data) {
       // a long note ("ohhh") gets its own effect, letter by letter where the script allows splitting
       const long = word && sung >= .75 && sung / word.length >= .14;
       const pieces = long && /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}'’"“”,.!?…~ー-]+$/u.test(word) ? [...word] : [word];
-      const hold = long ? { at, end: at + dur, word, box, count: pieces.length, power: clamp(.45 + (sung - .75) * .45), next: at } : null;
+      const hold = long ? { at, end: at + dur, count: pieces.length, power: clamp(.45 + (sung - .75) * .45), next: at } : null;
       if (hold) parts.holds.push(hold);
       pieces.forEach((piece, k) => {
         const span = group.appendChild(document.createElement("span"));
@@ -275,20 +275,11 @@ function glide(dt) {
   }
 }
 
-// The long-note effect: outlines of the word drift outwards, ripples run through the background, sparks rise.
+// The long-note effect: ripples run through the background and sparks rise from the word.
 function ring(l, hold) {
   const w = hold.first, x = view.x + w.x + w.wide * hold.count / 2, y = view.y + l.y + w.top + w.high / 2;
   ripple(x, y, .5 + hold.power * .7);
   dust.throw(x, y, 5 + hold.power * 6);
-  if (still) return;
-  const ghost = document.createElement("span");
-  ghost.className = "ghost";
-  ghost.textContent = hold.word;
-  ghost.style.left = `${w.x}px`;
-  ghost.style.top = `${w.top}px`;
-  hold.box.append(ghost);
-  ghost.animate([{ opacity: .2 + hold.power * .25, scale: 1.06 }, { opacity: 0, scale: 1.2 + hold.power * .25 }],
-    { duration: 850, easing: "cubic-bezier(.15, .6, .4, 1)" }).onfinish = () => ghost.remove();
 }
 
 const REST = [0, 0, 0, 1, 0];  // a word's pose: raised, enlarged, turned, brightness, pushed aside

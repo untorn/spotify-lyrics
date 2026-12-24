@@ -94,8 +94,6 @@ main.solo #view { visibility: hidden; }
 .part { display: inline-block; --x: -9em; --lit: color-mix(in oklab, #fff, var(--vivid) var(--tone, 0%)); padding: .1em .08em; margin: 0 -.08em; color: transparent; -webkit-background-clip: text; background-clip: text;
   background-image: linear-gradient(90deg, var(--lit) calc(var(--x) - .22em), #ffffff4d calc(var(--x) + .22em)); }
 .near .part { will-change: transform; }
-/* the outline a long note sends outwards */
-.ghost { position: absolute; padding: .1em .08em; white-space: nowrap; pointer-events: none; color: transparent; -webkit-text-stroke: 1px var(--vivid); }
 .line.echo { --echo: .66; }
 .line div.echo { font-size: .6em; margin-top: .05em; }
 .dots { display: flex; gap: .3em; padding-top: .35em; padding-bottom: .35em; transform-origin: calc(3% + .75em) center; }
