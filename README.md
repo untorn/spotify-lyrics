@@ -12,13 +12,13 @@ Switch at the top right of the window, or press `V`. Your choice is remembered.
 | --- | --- |
 | **Basic** | Just the lyrics on a plain dark page |
 | **Normal** | The album cover, moving colours and effects on long notes |
-| **Visualizer** | Normal, plus waves and beats that move with the music |
+| **Visualizer** | Normal, but the background is the album picture itself, soft and out of focus, and it lights up with the beat |
 
 ## Features
 
 - **Word-by-word lyrics** that follow the song, including when you pause, skip or jump around
 - **Long notes come alive**: an "ohhh" stretches, waves and throws off sparks for as long as it's held
-- **A background made from the album cover**, which ripples along with the singing
+- **A background made from the album cover**, which brightens with the singing
 - **A progress bar shaped by the song**: taller bars mean more singing
 - **High-resolution covers** when they can be found
 - **No Spotify login, no API key and nothing extra to install** besides Python
@@ -53,7 +53,7 @@ To stop, just close the window.
 - **The lyrics are early or late:** press `←` or `→` until they match.
 - **"No synced lyrics for this song":** none of the lyrics services has timed lyrics for it.
 - **"Approximate word timing":** only line timing was found, so the timing of single words is a guess.
-- **The Visualizer isn't following the beat:** it listens to what your PC plays. If the music comes out of a phone or speaker instead, or Spotify is muted, it follows the lyrics.
+- **The Visualizer is off the beat:** it listens to what your PC plays. If a phone, TV or speaker plays the music instead, it works out the beat from Apple's 30-second preview of the song, which can be half a beat off. Songs without a preview follow the words.
 
 ## How it works
 
@@ -63,6 +63,6 @@ To stop, just close the window.
 | `lyrics.py` | Asks Windows what Spotify is playing, finds the lyrics and opens the window |
 | `page.html` | The window itself |
 
-Lyrics come from [Unison](https://unison.betterlyrics.org), [NetEase](https://music.163.com), [KuGou](https://www.kugou.com) and [LRCLIB](https://lrclib.net), and sharper covers from Apple's public music search. To look a song up, its title, artist and length are sent to those services. Everything else stays on your computer. The Visualizer reacts to all sound your PC plays, only while that style is on; nothing is recorded.
+Lyrics come from [Unison](https://unison.betterlyrics.org), [NetEase](https://music.163.com), [KuGou](https://www.kugou.com) and [LRCLIB](https://lrclib.net), and sharper covers from Apple's public music search. To look a song up, its title, artist and length are sent to those services. Everything else stays on your computer. The Visualizer reacts to all sound your PC plays, only while that style is on; nothing is recorded, and Apple's previews are only measured, never played.
 
 This is a fan project and isn't connected to Spotify. The song and cover in the preview are made up.

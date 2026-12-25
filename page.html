@@ -187,6 +187,7 @@ let scroll = 0, scrollTimer = 0, scrub = null, hold = 0, dragged = false;
 // The background: the cover's five main colours, flowing into each other. Colours are mixed in OKLab,
 // where blends stay clean instead of turning grey, and a fine grain hides the steps of dark gradients.
 const wash = { now: null, goal: [[.2, 0, 0, 1], [.27, 0, -.01, 1], [.17, 0, 0, 1], [.24, 0, .01, 1], [.3, 0, 0, .6]], time: 40, speed: 0, glow: 0, beat: 0, draw: null,
+  art: new Float32Array(400).fill(.2), artGoal: null, fading: 0,  // the cover as 10 x 10 soft colours, for the Visualizer
   rings: [0, 1, 2, 3].map(() => [0, 0, 9, 0]), ring: 0 };  // a ring is [x, y, age, power]
 
 function toLab(...rgb) {
@@ -197,13 +198,18 @@ function toLab(...rgb) {
   return [.2104542553 * l + .793617785 * m - .0040720468 * s, 1.9779984951 * l - 2.428592205 * m + .4505937099 * s, .0259040371 * l + .7827717662 * m - .808675766 * s];
 }
 
-// The five main colours of an image as [lightness, a, b, share of the image].
-function mainColours(img) {
+// An image as 40 x 40 OKLab colours.
+function pixels(img) {
   const paint = new OffscreenCanvas(40, 40).getContext("2d"), px = [];
   paint.imageSmoothingQuality = "high";
   paint.drawImage(img, 0, 0, 40, 40);
   const raw = paint.getImageData(0, 0, 40, 40).data;
   for (let i = 0; i < raw.length; i += 4) px.push(toLab(raw[i], raw[i + 1], raw[i + 2]));
+  return px;
+}
+
+// The five main colours as [lightness, a, b, share of the image].
+function mainColours(px) {
   const gap = (p, q) => (p[0] - q[0]) ** 2 * .5 + (p[1] - q[1]) ** 2 * 3 + (p[2] - q[2]) ** 2 * 3;
   const nearest = (p, mids) => mids.reduce((best, m, n) => gap(p, m) < gap(p, mids[best]) ? n : best, 0);
   // start from colours far apart, so a small bright detail gets a group of its own
@@ -220,12 +226,23 @@ function mainColours(img) {
 
 // Take over the colours of a cover.
 function tint(img) {
-    const found = mainColours(img).map(c => ({ c, chroma: Math.hypot(c[1], c[2]) }));
+  const px = pixels(img), found = mainColours(px).map(c => ({ c, chroma: Math.hypot(c[1], c[2]) }));
   wash.goal = found.map(({ c: [l, a, b, share], chroma }) => {
     const rich = Math.min(1.3, .17 / (chroma + .001));
     // lightness stays between .15 and .43: the sung words stand out on any cover, and black covers still show depth
     return [.15 + .28 * l, a * rich, b * rich, Math.sqrt(share) * (1 + 5 * chroma) + .04];
   });
+  const small = wash.artGoal = new Float32Array(400);
+  px.forEach(([l, a, b], n) => {
+    let hue = Math.atan2(b, a);
+    if (hue > .8 && hue < 2.4) hue = hue < 1.8 ? .8 + (hue - .8) * .15 : .95 + (hue - 1.8) * 2.42;  // dark yellow looks like mud, dark amber doesn't
+    const chroma = Math.hypot(a, b), strong = Math.min(.125, chroma * 1.05) * (1 - .3 * Math.max(Math.sin(hue), 0)), at = (Math.floor(n / 160) * 10 + Math.floor(n % 40 / 4)) * 4;
+    [l + chroma, Math.cos(hue) * strong, Math.sin(hue) * strong, 1].forEach((v, k) => small[at + k] += v / 16);
+  });
+  const light = small.filter((_, n) => n % 4 === 0), mean = light.reduce((sum, l) => sum + l) / 100;
+  const span = Math.max(...light) - Math.min(...light), range = Math.max(span, .3), least = Math.min(...light) - (range - span) * Math.min(mean, 1);
+  light.forEach((l, n) => small[n * 4] = .15 + .06 * mean + .23 * (l - least) / range);  // every cover keeps dark and light parts, also a black one; strong colours count as light
+  wash.fading = 4;
   const { c, chroma } = found.reduce((p, q) => q.chroma * Math.sqrt(q.c[3]) > p.chroma * Math.sqrt(p.c[3]) ? q : p);
   const soft = Math.min(1, .075 / (chroma + .001));
   const strong = Math.min(1.6, .15 / (chroma + .001)) * clamp(chroma / .03);  // a grey cover stays grey
@@ -237,13 +254,23 @@ function tint(img) {
   document.querySelector("meta[name=theme-color]").content = `oklab(${dark[0] * .8} ${dark[1] * .8} ${dark[2] * .8})`;
 }
 
-const SHADER = `precision highp float;
-uniform vec2 size; uniform float time, glow, beat; uniform vec4 colour[5], ring[4];
+const SHADER = `#version 300 es
+precision highp float;
+uniform vec2 size; uniform float time, glow, beat, low, mid; uniform vec4 colour[5], ring[4]; uniform sampler2D art;
+out vec4 dot_;
 float grain(vec2 p) { vec3 q = fract(p.xyx * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+// the cover, completely out of focus: a smooth curve through its 10 x 10 colours
+vec3 cover(vec2 p) {
+  p = p * 10. - .5;
+  vec2 f = fract(p), n = p - f, g = 1. - f;
+  vec2 w0 = g * g * g, w1 = 4. - 6. * f * f + 3. * f * f * f, w3 = f * f * f, w2 = 6. - w0 - w1 - w3;
+  vec2 a = w0 + w1, b = w2 + w3, from = (n - .5 + w1 / a) / 10., to = (n + 1.5 + w3 / b) / 10.;
+  return (texture(art, from).xyz * a.x * a.y + texture(art, vec2(to.x, from.y)).xyz * b.x * a.y
+    + texture(art, vec2(from.x, to.y)).xyz * a.x * b.y + texture(art, to).xyz * b.x * b.y) / 36.;
+}
 void main() {
   vec2 uv = gl_FragCoord.xy / size - .5, wide = vec2(size.x / size.y, 1.) * 1.5, q = uv * wide, p = q;
-  float shine = beat * .5;
-  p *= 1. - beat * .09;  // each beat pushes the colours outwards
+  float shine = 0.;
   for (int i = 0; i < 4; i++) {  // ripples bend the colours like a drop on water
     vec2 d = q - ring[i].xy * wide;
     float r = length(d), gone = r - ring[i].z * .8;
@@ -261,19 +288,27 @@ void main() {
   }
   lab /= sum;
   lab.x += sin(p.x * 1.6 + p.y * 2.2 + time * .11) * .03 + glow * .02 + shine * .035;
+  if (beat > 0.) {  // the Visualizer: the picture itself swells with the music
+    vec2 a = uv * vec2(1., -1.) * size / max(size.x, size.y) * (.92 - .07 * low);
+    a += vec2(sin(time * .13 + a.y * 3.), cos(time * .1 + a.x * 3.)) * .045;
+    vec3 pic = cover(a + .5);
+    pic.x += low * (.025 + max(pic.x - .17, 0.) * .5);  // its light parts open up, its dark parts stay dark
+    pic.yz *= 1. + .3 * mid;
+    lab = mix(lab, pic, beat);
+  }
   lab *= 1. - .42 * smoothstep(.25, .85, length(uv * vec2(1., .9)));
   vec3 c = vec3(lab.x + .3963377774 * lab.y + .2158037573 * lab.z, lab.x - .1055613458 * lab.y - .0638541728 * lab.z, lab.x - .0894841775 * lab.y - 1.291485548 * lab.z);
   c *= c * c;
   c = max(vec3(4.0767416621 * c.x - 3.3077115913 * c.y + .2309699292 * c.z, -1.2684380046 * c.x + 2.6097574011 * c.y - .3413193965 * c.z, -.0041960863 * c.x - .7034186147 * c.y + 1.707614701 * c.z), 0.);
   c = mix(12.92 * c, 1.055 * pow(c, vec3(1. / 2.4)) - .055, step(.0031308, c));
-  gl_FragColor = vec4(c + (grain(gl_FragCoord.xy) + grain(gl_FragCoord.xy + 71.) - 1.) * .011, 1.);
+  dot_ = vec4(c + (grain(gl_FragCoord.xy) + grain(gl_FragCoord.xy + 71.) - 1.) * .011, 1.);
 }`;
 
 function startWash() {
-  const canvas = $("bg"), gl = canvas.getContext("webgl", { alpha: false, antialias: false });
+  const canvas = $("bg"), gl = canvas.getContext("webgl2", { alpha: false, antialias: false });
   if (!gl) return;  // no graphics support: the plain dark page stays
   const program = gl.createProgram();
-  for (const [kind, text] of [[gl.VERTEX_SHADER, "attribute vec2 at; void main() { gl_Position = vec4(at, 0., 1.); }"], [gl.FRAGMENT_SHADER, SHADER]]) {
+  for (const [kind, text] of [[gl.VERTEX_SHADER, "#version 300 es\nin vec2 at; void main() { gl_Position = vec4(at, 0., 1.); }"], [gl.FRAGMENT_SHADER, SHADER]]) {
     const shader = gl.createShader(kind);
     gl.shaderSource(shader, text);
     gl.compileShader(shader);
@@ -286,7 +321,10 @@ function startWash() {
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);  // one triangle over the whole window
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(gl.getAttribLocation(program, "at"), 2, gl.FLOAT, false, 0, 0);
-  const at = Object.fromEntries(["size", "time", "glow", "beat", "colour", "ring"].map(name => [name, gl.getUniformLocation(program, name)]));
+  const at = Object.fromEntries(["size", "time", "glow", "beat", "low", "mid", "colour", "ring"].map(name => [name, gl.getUniformLocation(program, name)]));
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  for (const [name, value] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT], [gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT]]) gl.texParameteri(gl.TEXTURE_2D, name, value);
+  wash.fading = 4;
   wash.draw = () => {
     const wide = innerWidth * devicePixelRatio, high = innerHeight * devicePixelRatio;
     const fit = Math.min(1, Math.sqrt(2.2e6 / (wide * high)));  // full HD is enough for a soft gradient
@@ -296,6 +334,9 @@ function startWash() {
     gl.uniform1f(at.time, wash.time);
     gl.uniform1f(at.glow, wash.glow);
     gl.uniform1f(at.beat, wash.beat);
+    gl.uniform1f(at.low, music.level[0]);
+    gl.uniform1f(at.mid, music.level[1]);
+    if (wash.fading > 0) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 10, 10, 0, gl.RGBA, gl.FLOAT, wash.art);
     gl.uniform4fv(at.colour, wash.now.flat());
     gl.uniform4fv(at.ring, wash.rings.flat());
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -307,7 +348,7 @@ startWash();
 
 // Send a ripple through the colours from a point in the window.
 function ripple(x, y, power) {
-  if (!still) wash.rings[wash.ring++ % 4] = [x / innerWidth - .5, .5 - y / innerHeight, 0, power];
+  if (!still && style !== "visualizer") wash.rings[wash.ring++ % 4] = [x / innerWidth - .5, .5 - y / innerHeight, 0, power];
 }
 
 // Specks of light: a few always drift in the background, and long notes throw off more.
@@ -331,8 +372,7 @@ const dust = {
     }
     paint.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
     paint.clearRect(0, 0, w, h);
-    if (style === "visualizer") drawWaves(paint, w, h, dt);
-    for (const m of this.motes) {
+    if (style !== "visualizer") for (const m of this.motes) {
       const x = (m.x + Math.sin(t * .13 + m.turn) * .03) * w, y = (((m.y - t * .009 * m.near) % 1 + 1) % 1) * (h + 40) - 20, size = 3 + m.near * 7;
       paint.globalAlpha = (.14 + .12 * Math.sin(t * .7 + m.turn * 3)) * m.near * (1 + wash.glow);
       paint.drawImage(dot, x, y, size, size);
@@ -357,17 +397,19 @@ function background(dt, voice, playing) {
   wash.speed += ((still ? 0 : playing ? 1 : .12) - wash.speed) * near(1.5);  // calms down on pause
   wash.glow += (voice - wash.glow) * near(voice > wash.glow ? 5 : 1.6);  // brightens a little with the voice
   wash.time += dt * wash.speed;
+  wash.beat += ((style === "visualizer") - wash.beat) * near(3);
+  if (wash.beat < .002) wash.beat = 0;
   for (const ring of wash.rings) ring[2] += dt;
+  if (wash.fading > 0 && wash.artGoal) wash.art.forEach((v, n) => wash.art[n] += (wash.artGoal[n] - v) * near(1.8));
   wash.draw?.();
+  wash.fading -= dt;
   dust.draw(dt);
 }
 
 // ---------------------------------------------------------------- the Visualizer style: moving with the music
-const BANDS = 40, SIZE = 2048;  // SIZE samples at 24 kHz: the last 85 ms
-const music = { on: false, wave: new Float32Array(SIZE), at: 0, heard: -1e4, level: new Float32Array(BANDS), top: 0, bass: 0, last: 0, word: null,
-  layers: [0, 1, 2].map(() => new Float32Array(BANDS)) };
-// band edges from 40 Hz to 9 kHz, evenly spread to the ear
-const EDGES = Array.from({ length: BANDS + 1 }, (_, n) => 40 * 225 ** (n / BANDS) * SIZE / 24000);
+const SIZE = 2048;  // SIZE samples at 24 kHz: the last 85 ms
+const music = { on: false, wave: new Float32Array(SIZE), at: 0, heard: -1e4, level: [0, 0], top: [0, 0], usual: 0, live: false,
+  preview: "", clip: null, want: "" };
 
 // Receive the PC's sound from lyrics.py for as long as this style is chosen.
 async function listen() {
@@ -395,82 +437,123 @@ async function listen() {
   music.on = false;
 }
 
-// Loudness of every frequency in the last samples (a plain FFT).
-function spectrum() {
-  const re = new Float32Array(SIZE), im = new Float32Array(SIZE);
-  for (let i = 0, j = 0; i < SIZE; i++) {
-    re[j] = music.wave[(music.at + i) % SIZE] * (.5 - .5 * Math.cos(2 * Math.PI * i / SIZE));
-    let bit = SIZE >> 1;
+// Loudness of every frequency in `size` samples (a plain FFT).
+function fft(wave, start, size) {
+  const re = new Float32Array(size), im = new Float32Array(size);
+  for (let i = 0, j = 0; i < size; i++) {
+    re[j] = wave[(start + i) % wave.length] * (.5 - .5 * Math.cos(2 * Math.PI * i / size));
+    let bit = size >> 1;
     for (; j & bit; bit >>= 1) j ^= bit;
     j |= bit;
   }
-  for (let half = 1; half < SIZE; half *= 2) for (let k = 0; k < half; k++) {
+  for (let half = 1; half < size; half *= 2) for (let k = 0; k < half; k++) {
     const c = Math.cos(Math.PI * k / half), s = -Math.sin(Math.PI * k / half);
-    for (let i = k; i < SIZE; i += half * 2) {
+    for (let i = k; i < size; i += half * 2) {
       const r = re[i + half] * c - im[i + half] * s, m = re[i + half] * s + im[i + half] * c;
       re[i + half] = re[i] - r; im[i + half] = im[i] - m; re[i] += r; im[i] += m;
     }
   }
-  return re.subarray(0, SIZE / 2).map((r, n) => Math.hypot(r, im[n]));
+  return re.subarray(0, size / 2).map((r, n) => Math.hypot(r, im[n]));
 }
 
-function hit(power) {  // a beat
-  wash.beat = Math.max(wash.beat, power);
-  music.last = performance.now();
-  const r = $("sleeve").getBoundingClientRect();
-  if (r.width) ripple(r.x + r.width / 2, r.y + r.height / 2, .5 * power);
-  if (!still) dust.throw(Math.random() * innerWidth, innerHeight * .92, 5 * power);
-}
-
-// Turn the sound into wave heights and beats. voice and word come from the lyrics.
-function hear(dt, voice, word) {
-  const near = rate => 1 - Math.exp(-dt * rate), since = performance.now() - music.last;
-  wash.beat *= Math.exp(-dt * 7);
-  const goal = new Float32Array(BANDS);
-  if (state.playing && performance.now() - music.heard < 400) {
-    const loud = spectrum();
-    for (let n = 0; n < BANDS; n++) {
-      const from = Math.floor(EDGES[n]), to = Math.max(from + 1, Math.ceil(EDGES[n + 1]));
-      for (let k = from; k < to; k++) goal[n] = Math.max(goal[n], loud[k] * (1 + n / BANDS * 5));  // high notes are naturally quieter
+// Find the beat of a song's 30 s preview, and where in the song it belongs: where its voice fits the words' timing.
+// Returns the length of a beat and the preview's place in the song, both in seconds. words: when each word starts.
+function locate(wave, words) {
+  const count = Math.floor((wave.length - 1024) / 240), all = new Float32Array(count), voice = new Float32Array(count);
+  let last = null;
+  for (let f = 0; f < count; f++) {  // how much louder the sound gets, 100 times a second
+    const loud = fft(wave, f * 240, 1024).map(v => Math.log1p(v * 6));
+    if (last) for (let k = 2; k < 470; k++) {
+      const more = Math.max(0, loud[k] - last[k]);
+      all[f] += more;
+      if (k > 12 && k < 171) voice[f] += more;
     }
-    const peak = Math.max(...goal), bass = (goal[0] + goal[1] + goal[2] + goal[3] + goal[4] + goal[5]) / 6;
-    music.top = Math.max(peak, music.top * Math.exp(-dt * .12), 1e-3);  // adapts to the volume you listen at
-    if (bass > music.bass * 1.35 && bass > music.top * .22 && since > 230) hit(clamp(bass / music.top * 1.3, .4, 1));
-    music.bass += (bass - music.bass) * near(bass > music.bass ? 9 : 4);
-    goal.forEach((v, n) => goal[n] = (v / music.top) ** .7);
-  } else if (voice) {  // no sound on this PC, for example when a phone plays the music: follow the words instead
-    if (word !== music.word && since > 230) hit(.45);
-    goal.forEach((_, n) => goal[n] = voice * .8 * (.45 + .3 * Math.sin(n * .7 + wash.time * 5) + .25 * Math.sin(n * .31 - wash.time * 3.1)));
+    last = loud;
   }
-  music.word = word;
-  goal.forEach((v, n) => music.level[n] += (v - music.level[n]) * near(v > music.level[n] ? 26 : 6));
+  for (const list of [all, voice]) {  // only what stands out from the second around it
+    const sums = [0];
+    list.forEach((v, n) => sums.push(sums[n] + v));
+    list.forEach((v, n) => list[n] = Math.max(0, v - (sums[Math.min(n + 50, count)] - sums[Math.max(n - 50, 0)]) / 100));
+  }
+  // how strongly events repeat at a steady rate (per second)
+  const steady = (rate, times, power) => {
+    let x = 0, y = 0;
+    times.forEach((t, n) => { const a = 2 * Math.PI * rate * t, p = power ? power[n] : 1; x += p * Math.cos(a); y += p * Math.sin(a); });
+    return Math.hypot(x, y);
+  };
+  const times = Array.from(all, (_, n) => n / 100);
+  let beat = .5, best = 0;
+  const attempt = bpm => {
+    const score = (steady(bpm / 60, times, all) + steady(bpm / 30, times, all) / 2 + steady(bpm / 15, times, all) / 4) * Math.exp(-.5 * (Math.log2(bpm / 115) / .75) ** 2);
+    if (score > best) { best = score; beat = 60 / bpm; }
+  };
+  for (let bpm = 60; bpm < 190; bpm += .5) attempt(bpm);
+  for (let bpm = 60 / beat - .5, to = bpm + 1; bpm < to; bpm += .05) attempt(bpm);
+  if (words.length < 20) return { beat, at: 0 };
+  // the words cover the whole song, so they give the exact speed
+  const tries = Array.from({ length: 600 }, (_, n) => beat * (1 + (n - 300) * 1e-5)), scores = tries.map(b => steady(2 / b, words) / words.length);
+  const top = Math.max(...scores);
+  if (top > .12 && top > 2 * scores.slice().sort((p, q) => p - q)[300]) beat = tries[scores.indexOf(top)];
+  // slide the preview along the song and compare its voice with the words
+  const long = Math.ceil((words.at(-1) + 6) * 100), sung = new Float32Array(long + count);
+  for (const t of words) for (let k = -15; k < 16; k++) if (t * 100 + k >= 0) sung[Math.floor(t * 100) + k] += Math.exp(-k * k / 32);
+  const mean = voice.reduce((sum, v) => sum + v, 0) / count, wide = Math.sqrt(voice.reduce((sum, v) => sum + (v - mean) ** 2, 0) / count);
+  const fits = new Float32Array(long), phase = new Float32Array(50);
+  for (let o = 0; o < long; o++) {
+    let fit = 0, sum = 0, square = 0;
+    for (let n = 0; n < count; n++) { const v = sung[o + n]; if (v) { fit += v * (voice[n] - mean); sum += v; square += v * v; } }
+    fits[o] = fit / count / wide / Math.sqrt(Math.max(square / count - (sum / count) ** 2, .02));
+    phase[Math.floor(o / 100 / beat % 1 * 50)] += Math.max(fits[o], 0) ** 3;
+  }
+  // repeated parts fit in several places, all on the same beat: take the beat they agree on, then the best place on it
+  const agreed = Array.from(phase, (_, n) => { let sum = 0; for (let k = -7; k < 8; k++) sum += phase[(n + k + 50) % 50] * Math.exp(-k * k / 6.5); return sum; });
+  const on = (agreed.indexOf(Math.max(...agreed)) + .5) / 50;
+  let at = 0, most = -1;
+  fits.forEach((fit, o) => { if (fit > most && Math.abs((o / 100 / beat - on + 1.5) % 1 - .5) * beat < .035) { most = fit; at = o / 100; } });
+  return { beat, at };
 }
 
-// Three waves in the album's colours along the bottom; the back ones follow more slowly.
-function drawWaves(paint, w, h, dt) {
-  const order = wash.now.slice().sort((p, q) => q[3] - p[3]);
-  for (const k of [2, 1, 0]) {
-    const layer = music.layers[k], rate = 1 - Math.exp(-dt * [22, 7, 3.2][k]), tall = h * [.23, .3, .36][k], [l, a, b] = order[k];
-    layer.forEach((v, n) => layer[n] += (music.level[n] - v) * rate);
-    // low notes sit in the middle and high ones at the sides, so the shape stays balanced
-    const at = n => { const m = Math.abs(n - BANDS + .5) - .5; return h - 14 - tall * ((layer[m] * 2 + layer[Math.max(m - 1, 0)] + layer[Math.min(m + 1, BANDS - 1)]) / 4); };
-    const step = w / (BANDS * 2 - 1), fill = paint.createLinearGradient(0, h - tall, 0, h), tone = `oklab(${l + .2 - k * .05} ${a * 1.25} ${b * 1.25} / `;
-    fill.addColorStop(0, tone + `${[.5, .36, .26][k]})`); fill.addColorStop(1, tone + ".04)");
-    paint.globalAlpha = 1;
-    paint.fillStyle = fill;
-    paint.beginPath();
-    paint.moveTo(-2, h);
-    paint.lineTo(-2, at(0));
-    for (let n = 0; n < BANDS * 2 - 1; n++) paint.quadraticCurveTo(n * step, at(n), (n + .5) * step, (at(n) + at(n + 1)) / 2);
-    paint.lineTo(w, at(BANDS * 2 - 1));
-    if (!k) {  // a fine crest on the front wave keeps its movement clear
-      paint.strokeStyle = tone + ".9)";
-      paint.lineWidth = 1.5;
-      paint.stroke();
-    }
-    paint.lineTo(w, h);
-    paint.fill();
-  }
+// When this PC makes no sound because a phone or speaker plays the music, the background follows the song's
+// preview from Apple instead, repeated in time with the song. It is only measured, never played.
+async function borrow() {
+  const want = style === "visualizer" && music.preview && lines.length ? `${music.preview} ${key}` : "";
+  if (!want || want === music.want) return;
+  music.want = want;
+  try {
+    const sound = await new OfflineAudioContext(1, 1, 24000).decodeAudioData(await (await fetch(music.preview)).arrayBuffer());
+    const wave = sound.getChannelData(0).slice();
+    if (sound.numberOfChannels > 1) sound.getChannelData(1).forEach((v, n) => wave[n] = (wave[n] + v) / 2);
+    const code = URL.createObjectURL(new Blob([`${fft}\n${locate}\nonmessage = e => postMessage(locate(...e.data));`]));
+    const helper = new Worker(code);  // takes about a second, so it runs beside the page
+    helper.onmessage = ({ data: { beat, at } }) => {
+      helper.terminate();
+      URL.revokeObjectURL(code);
+      const loop = Math.floor(sound.duration / beat / 4) * beat * 4;  // whole bars, so the repeats join up
+      if (want === music.want) music.clip = { wave, at, loop };
+    };
+    helper.postMessage([wave, state.lines.flatMap(l => l[2].map(w => w[0]))]);
+  } catch {}  // offline or blocked: the background follows the words
+}
+
+// Measure how strong the beat and the voices are. voice: how strongly someone sings, since: seconds since the word began.
+function hear(dt, voice, since) {
+  const near = rate => 1 - Math.exp(-dt * rate), goal = [0, 0];
+  const live = performance.now() - music.heard < 400, clip = music.clip;
+  if (live !== music.live) { music.live = live; music.top = [0, 0]; }  // the preview and the PC differ in volume
+  if (state.playing && (live || clip)) {
+    const into = clip && ((clock() + offset - clip.at) % clip.loop + clip.loop) % clip.loop;
+    const loud = live ? fft(music.wave, music.at, SIZE) : fft(clip.wave, Math.floor(into * 24000), SIZE);
+    [[35, 140], [250, 2200]].forEach(([from, to], n) => {
+      const part = loud.subarray(Math.round(from * SIZE / 24000), Math.round(to * SIZE / 24000));
+      const v = Math.sqrt(part.reduce((sum, x) => sum + x * x, 0) / part.length);
+      music.top[n] = Math.max(v, music.top[n] * Math.exp(-dt * .3), 1e-3);  // adapts to the volume you listen at
+      goal[n] = (v / music.top[n]) ** 1.2;
+    });
+    const loudest = Math.max(goal[0], goal[1] * .8);  // the voice carries on while the bass rests
+    music.usual += (loudest - music.usual) * near(.7);
+    goal[0] = Math.max(0, (loudest - music.usual * .5) / (1 - music.usual * .5));  // a steady hum counts less than a hit
+  } else if (voice) { goal[0] = .7 * Math.exp(-since * 5); goal[1] = voice * .7; }  // no sound at all: every word is a beat
+  goal.forEach((v, n) => music.level[n] += (v - music.level[n]) * near(v > music.level[n] ? 26 : 5));
 }
 
 // ---------------------------------------------------------------- the player and the lyrics
@@ -499,7 +582,7 @@ async function poll() {
     main.classList.toggle("paused", !s.playing);
     if (s.art && s.art !== art) { art = s.art; recolour(art); }
     const song = JSON.stringify([s.title, s.artist, s.album]);
-    if (s.title && song !== sharpFor) { sharpFor = song; sharpSong = ""; sharpen(s, song); }
+    if (s.title && song !== sharpFor) { sharpFor = song; sharpSong = music.preview = music.want = ""; music.clip = null; sharpen(s, song); }
     // the sharp copy only counts for the song it was found for; until then, Spotify's own
     if (art) setCover(sharpSong === sharpFor ? sharpUrl : `data:image/png;base64,${art}`);
     if (s.title && $("title").textContent !== s.title)
@@ -507,7 +590,7 @@ async function poll() {
     $("title").textContent = s.title || "Lyrics";
     $("artist").textContent = s.title ? s.artist : "Play something in Spotify";
     const next = JSON.stringify([s.title, s.artist, s.rev]);
-    if (next !== key) { key = next; build(s.lines || []); note(estimated()); }
+    if (next !== key) { key = next; build(s.lines || []); borrow(); note(estimated()); }
     $("empty").textContent = !s.title || lines.length ? "" : s.source === "searching..." ? "Finding lyrics…" : s.source;
     // no lyrics at all: give the whole window to the cover
     main.classList.toggle("solo", !!s.title && !lines.length && s.source !== "searching...");
@@ -556,10 +639,20 @@ async function sharpen(s, song) {
     const found = (await (await fetch(`https://itunes.apple.com/search?entity=song&limit=10&term=${q}`)).json()).results;
     // same artist and album only, so a wrong cover never replaces the right one
     const hit = found.find(r => norm(s.album) && norm(r.collectionName) === norm(s.album) && norm(s.artist).includes(norm(r.artistName).split(/ *[,&] */)[0]));
-    if (!hit || song !== sharpFor) return;
-    sharpUrl = hit.artworkUrl100.replace("100x100", "2000x2000");
-    sharpSong = song;
-    setCover(sharpUrl);
+    if (song !== sharpFor) return;
+    if (hit) {
+      sharpUrl = hit.artworkUrl100.replace("100x100", "2000x2000");
+      sharpSong = song;
+      setCover(sharpUrl);
+    }
+    // the preview must be the same recording: same title, artist and length
+    const same = r => norm(r.trackName) === norm(s.title) && norm(s.artist).includes(norm(r.artistName).split(/ *[,&] */)[0]) && Math.abs(r.trackTimeMillis / 1000 - s.duration) < 3;
+    let twin = found.find(same);
+    // the search leaves out some songs that the album's own list does have
+    if (!twin && hit) twin = (await (await fetch(`https://itunes.apple.com/lookup?entity=song&id=${hit.collectionId}`)).json()).results.find(same);
+    if (!twin || song !== sharpFor) return;
+    music.preview = twin.previewUrl || "";
+    borrow();
   } catch {}  // offline or blocked: the small cover stays
 }
 
@@ -743,10 +836,9 @@ function glide(dt) {
   }
 }
 
-// The long-note effect: ripples run through the background and sparks rise from the word.
+// The long-note effect: sparks rise from the word.
 function ring(l, hold) {
   const w = hold.first, x = view.x + w.x + w.wide * hold.count / 2, y = view.y + l.y + w.top + w.high / 2;
-  ripple(x, y, .5 + hold.power * .7);
   dust.throw(x, y, 5 + hold.power * 6);
 }
 
@@ -837,7 +929,6 @@ function frame(time) {
   if (lines.length && i !== active) {
     const fresh = active === null;
     layout(active = i, fresh);
-    if (!fresh && i >= 0 && !lines[i].dots) ripple(view.x + 60, view.y + view.high * .4, .35);  // every new line stirs the background a little
     if (fresh) lines.filter(l => !l.hidden).forEach((l, n) => l.el.animate(
       [{ opacity: 0, transform: `translateY(${lines.arriving ? 70 : 0}px)` }, {}],
       { duration: lines.arriving ? 1000 : 400, delay: lines.arriving ? n * 55 : 0, easing: "cubic-bezier(.2, .8, .2, 1)", fill: "backwards" }));
@@ -846,9 +937,9 @@ function frame(time) {
   let voice = 0;
   lines.forEach((l, n) => voice = Math.max(voice, sing(l, n === i, now, dt)));
   if (!state.playing) voice = 0;
-  if (style === "visualizer") hear(dt, voice, word);
+  if (style === "visualizer") hear(dt, voice, word ? now - word.at : 0);
   if (style !== "basic") background(dt, voice, state.playing);
-  $("cover").style.scale = (1 + wash.glow * .014 + wash.beat * .025).toFixed(4);  // the cover breathes with the voice
+  $("cover").style.scale = (1 + wash.glow * .014).toFixed(4);  // the cover breathes with the voice
   requestAnimationFrame(frame);
 }
 
@@ -902,8 +993,7 @@ async function pin() {
 function setStyle(name) {
   localStorage.style = document.body.dataset.style = style = name;
   for (const b of $("styles").children) b.setAttribute("aria-pressed", b.dataset.name === name);
-  wash.beat = 0;
-  if (name === "visualizer") listen();
+  if (name === "visualizer") { listen(); borrow(); }
   measure();
   if (active !== null) layout(active, true);
 }
@@ -923,6 +1013,7 @@ $("pin").onclick = pin;
 $("bigger").onclick = () => resize(.1);
 $("smaller").onclick = () => resize(-.1);
 $("back").onclick = () => browse(0);
+addEventListener("mousedown", e => { if (e.target.closest("button")) e.preventDefault(); });  // a clicked button keeps no focus, or the next key would outline it
 addEventListener("keydown", e => {
   if (e.ctrlKey || e.altKey || e.metaKey) return;  // leave browser zoom and friends alone
   const action = { f: fullscreen, p: pin, v: nextStyle, " ": toggle, "+": () => resize(.1), "=": () => resize(.1), "-": () => resize(-.1), escape: () => browse(0) }[e.key.toLowerCase()];
